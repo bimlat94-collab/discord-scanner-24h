@@ -1,0 +1,8 @@
+# yahoo_symbol, display_name, day_boundary
+# day_boundary: ny = 17:00 New York (FX/gold/oil), utc = 00:00 UTC (crypto)
+GC=F,XAUUSD,ny
+BTC-USD,BTCUSD,utc
+GBPCAD=X,GBPCAD,ny
+CHF=X,USDCHF,ny
+CL=F,WTI,ny
+EURUSD=X,EURUSD,ny
