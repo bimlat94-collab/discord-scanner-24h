@@ -31,8 +31,8 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           INTERVAL: 15m
           PERIOD: 60d
-          LOOKBACK_BARS: "2"
-          ONLY_CONFLUENCE: "false"
+          LOOKBACK_BARS: "100"
+          ONLY_CONFLUENCE: "true"
 
       - name: Save dedupe state
         run: |
