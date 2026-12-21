@@ -39,6 +39,14 @@ ONLY_CONFLUENCE = os.getenv("ONLY_CONFLUENCE", "false").lower() == "true"
 CONFLUENCE_ATR = float(os.getenv("CONFLUENCE_ATR", "0.5"))
 STATE_FILE = Path("state/sent.json")
 
+# Trade plan settings
+SL_MODE = os.getenv("SL_MODE", "structure").lower()        # structure | atr
+SL_BUFFER_ATR = float(os.getenv("SL_BUFFER_ATR", "0.25"))  # buffer beyond structure, in ATR
+SL_ATR_MULT = float(os.getenv("SL_ATR_MULT", "2.0"))       # stop distance when SL_MODE=atr
+MIN_RISK_ATR = float(os.getenv("MIN_RISK_ATR", "1.0"))     # stop is never closer than this
+_rr = [float(x) for x in os.getenv("TP_RR", "1.5,3").split(",") if x.strip()]
+TP_RR = (_rr + [_rr[0] * 2])[:2]                           # TP1 / TP2 in R multiples
+
 LEVEL_ORDER = ["S5", "S4", "S3", "S2", "S1", "P", "R1", "R2", "R3", "R4", "R5"]
 
 
@@ -211,6 +219,46 @@ def traditional_pivots(df, anchor):
 # ----------------------------------------------------------------------------
 # Scan
 # ----------------------------------------------------------------------------
+def trade_plan(direction, entry, atr, box_bot, box_top, bar_low, bar_high):
+    """Entry = signal bar close. Stop beyond the trend-level box / bar extreme."""
+    buf = SL_BUFFER_ATR * atr
+    if direction == "bull":
+        if SL_MODE == "atr":
+            sl = entry - SL_ATR_MULT * atr
+        else:
+            sl = min(x for x in (box_bot, bar_low) if not np.isnan(x)) - buf
+        sl = min(sl, entry - MIN_RISK_ATR * atr)
+        risk = entry - sl
+        tps = [entry + r * risk for r in TP_RR]
+    else:
+        if SL_MODE == "atr":
+            sl = entry + SL_ATR_MULT * atr
+        else:
+            sl = max(x for x in (box_top, bar_high) if not np.isnan(x)) + buf
+        sl = max(sl, entry + MIN_RISK_ATR * atr)
+        risk = sl - entry
+        tps = [entry - r * risk for r in TP_RR]
+    return {"entry": entry, "sl": sl, "tp": tps, "rr": TP_RR, "risk": risk, "risk_atr": risk / atr}
+
+
+def plan_fields(a, fmt):
+    p = a["plan"]
+    side = "LONG 🟢" if a["direction"] == "bull" else "SHORT 🔴"
+    fields = [
+        {"name": f"{side} entry", "value": fmt(p["entry"]), "inline": True},
+        {"name": "🛑 Stop loss", "value": fmt(p["sl"]), "inline": True},
+        {"name": "Risk", "value": f"{fmt(p['risk'])} ({p['risk_atr']:.1f} ATR)", "inline": True},
+        {"name": f"🎯 TP1 ({p['rr'][0]:g}R)", "value": fmt(p["tp"][0]), "inline": True},
+        {"name": f"🎯 TP2 ({p['rr'][1]:g}R)", "value": fmt(p["tp"][1]), "inline": True},
+    ]
+    nxt = a["next_res"] if a["direction"] == "bull" else a["next_sup"]
+    if nxt:
+        r_mult = abs(nxt[0] - p["entry"]) / p["risk"]
+        warn = " ⚠ before TP1" if r_mult < p["rr"][0] else ""
+        fields.append({"name": "Next pivot in path", "value": f"{nxt[1]} {fmt(nxt[0])} = {r_mult:.1f}R{warn}", "inline": True})
+    return fields
+
+
 EVENTS = [
     ("sig_up", "ZLMA Bullish Cross", "bull", "🟢"),
     ("sig_dn", "ZLMA Bearish Cross", "bear", "🔴"),
@@ -256,6 +304,9 @@ def analyze(name, df, anchor, lookback=None):
                 "next_sup": below[0] if below else None,
                 "pivot": levels["P"],
                 "near": near,
+                "plan": trade_plan(
+                    direction, close, atr, float(row["bot"]), float(row["top"]),
+                    float(bar["low"]), float(bar["high"])),
             })
     return alerts
 
@@ -286,8 +337,8 @@ def to_embed(a):
         "title": f"{a['emoji']} {a['symbol']} — {a['kind']}",
         "description": f"Close **{fmt(a['close'])}** · bar {a['date']} UTC",
         "color": 0x30D453 if a["direction"] == "bull" else 0x4043F1,
-        "fields": fields,
-        "footer": {"text": "ZLMA Trend Levels + Daily Pivots · 15m"},
+        "fields": plan_fields(a, fmt) + fields,
+        "footer": {"text": "ZLMA Trend Levels + Daily Pivots | Entry = bar close. Not financial advice."},
     }
 
 
